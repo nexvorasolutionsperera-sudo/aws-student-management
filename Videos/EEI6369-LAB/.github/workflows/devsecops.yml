@@ -1,18 +1,28 @@
+
 name: DevSecOps Pipeline
 
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-scan-push:
+    name: Build, Security Scan and Push to ECR
     runs-on: ubuntu-latest
+
     steps:
+      # 1. Checkout Source Code
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # 2. Setup Java 17
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -20,9 +30,11 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      # 3. Build and Unit Test
       - name: Build and Unit Test
-        run: mvn -B verify
+        run: mvn -B clean verify
 
+      # 4. SonarCloud SAST Scan
       - name: SonarCloud SAST Scan
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -32,8 +44,9 @@ jobs:
           -Dsonar.projectKey=nexvorasolutionsperera-sudo_ousl-aws-devsecops-lab
           -Dsonar.organization=nexvorasolutionsperera-sudo
           -Dsonar.host.url=https://sonarcloud.io
-          -Dsonar.qualitygate.wait=false
+          -Dsonar.qualitygate.wait=true
 
+      # 5. Configure AWS Credentials
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -41,10 +54,12 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
+      # 6. Login to Amazon ECR
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
+      # 7. Build Docker Image
       - name: Build Docker Image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
@@ -53,16 +68,18 @@ jobs:
         run: |
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
 
+      # 8. Trivy Container Vulnerability Scan
       - name: Trivy Container Vulnerability Scan
         uses: aquasecurity/trivy-action@master
         with:
           image-ref: '${{ steps.login-ecr.outputs.registry }}/ousl-student-api:${{ github.sha }}'
-          format: 'table'
-          exit-code: '0'
+          format: table
+          exit-code: '1'
           ignore-unfixed: true
           vuln-type: 'os,library'
           severity: 'CRITICAL'
 
+      # 9. Push Docker Image to Amazon ECR
       - name: Push Image to Amazon ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
